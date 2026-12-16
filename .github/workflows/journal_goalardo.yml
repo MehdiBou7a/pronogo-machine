@@ -92,6 +92,22 @@ jobs:
         with:
           node-version: "22"
 
+      # ── ⓪ LA MATIÈRE DU JOUR, COLLECTÉE ICI (2026-12-16) ───────────────────
+      # Le journal lisait le fichier déposé par la routine de collecte. Quand
+      # celle-ci s'arrête (GitHub l'a suspendue pour inactivité le 04/12), le
+      # journal n'a plus que des fiches périmées et se tait en silence. Il
+      # collecte donc lui-même, juste avant de sélectionner : même script que
+      # la collecte (rss_ingest.py, bibliothèque standard seule), aucune
+      # dépendance à une autre routine. Une collecte ratée laisse le fichier
+      # précédent en place : la sélection écarte alors le périmé.
+      - name: Python (collecte)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Collecte fraîche de l'actualité
+        run: python -X utf8 marketing/tools/rss_ingest.py || echo "::warning::collecte en échec — fiches précédentes conservées"
+
       # ── ① LES FICHES ÉLIGIBLES ─────────────────────────────────────────────
       # 100 % lecture seule, zéro dépendance npm, zéro réseau. La règle de
       # sélection n'est PAS ici : elle vit dans functions/_lib/goalardoJournal.js.

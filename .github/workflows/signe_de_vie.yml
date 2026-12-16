@@ -1,0 +1,32 @@
+name: "💓 Signe de vie (garde les routines éveillées)"
+# ─────────────────────────────────────────────────────────────────────────────
+# GitHub SUSPEND les tâches planifiées d'un dépôt public après 60 jours sans
+# activité. C'est arrivé le 04/12/2026 : toutes les routines de ce dépôt se
+# sont arrêtées en silence, dont le Journal de Goalardo.
+#
+# Le 1er de chaque mois, ce workflow appelle l'API « enable » sur les routines
+# qu'on veut garder vivantes (et sur lui-même) : un appel qui remet le compteur
+# d'inactivité à zéro, SANS commit — `main` est protégée. Il ne réveille QUE
+# la liste ci-dessous : les routines de posts restent éteintes (décision
+# fondateur du 16/12/2026).
+# ─────────────────────────────────────────────────────────────────────────────
+on:
+  schedule:
+    - cron: "17 5 1 * *"
+  workflow_dispatch: {}
+permissions:
+  actions: write
+jobs:
+  battement:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Garder éveillés le journal et ce signe de vie
+        run: |
+          set -euo pipefail
+          for wf in journal_goalardo.yml signe_de_vie.yml; do
+            gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/${wf}/enable"
+            echo "éveillé : ${wf}"
+          done
