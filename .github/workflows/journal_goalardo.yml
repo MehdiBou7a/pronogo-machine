@@ -20,7 +20,7 @@ name: "📰 Journal de Goalardo — l'édition du jour"
 #        memory/project_goalardo_role_quatre_objectifs.md) vit sur le poste du
 #        fondateur et n'existe PAS dans un runner — mais le code qui l'applique,
 #        lui, est dans le dépôt et c'est celui de la chaîne sœur.
-#   ③ une session Claude met en voix, FR + EN, et écrit /tmp/repliques.json
+#   ③ une session Claude met en voix, FR + EN + IT, et écrit /tmp/repliques.json
 #   ④ CONTRÔLE LOCAL en dry-run (gratuit, hors ligne) avant de toucher au serveur
 #   ⑤ POST syncTrigger?scenario=journal-goalardo-publier&apply=1
 #   ⑥ le serveur RELIT sa cible et rend `releve_brut` → on committe
@@ -59,7 +59,15 @@ on:
     # « PronoGo Collecte » : 02h54 · 15h06 · 05h38 · 05h32 · 05h38 · 05h35 Paris.
     # 08h15 tient 5 fois sur 6 ; le 6ᵉ est justement le cas « collecte pas
     # passée » — les fiches sont périmées, zéro éligible, sortie en silence.
-    - cron: "15 6 * * *"
+    #
+    # 2026-12-23 — TROIS ESSAIS PAR JOUR, UNE SEULE ÉDITION. Le 21 puis le
+    # 22/12, l'unique passage est tombé sur la limite de l'abonnement Claude
+    # (5 heures, puis hebdomadaire) : deux jours sans actualité. Le job `porte`
+    # arrête les essais suivants dès que l'édition du jour est sortie. Horaires
+    # avancés : GitHub lance ce cron avec 6 à 9 h de retard (mesuré 17→22/12).
+    - cron: "15 3 * * *"
+    - cron: "15 9 * * *"
+    - cron: "15 15 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -75,7 +83,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Le relevé du jour déjà déposé = l'édition est sortie (ou la journée a été
+  # jugée calme) : on ne redépense pas l'abonnement. Un lancement à la main
+  # passe toujours. Dans le doute (lecture impossible), on laisse passer.
+  porte:
+    runs-on: ubuntu-latest
+    outputs:
+      faire: ${{ steps.lire.outputs.faire }}
+    steps:
+      - id: lire
+        env:
+          GH_TOKEN: ${{ secrets.FCPRONOX_PAT }}
+          EVENEMENT: ${{ github.event_name }}
+        run: |
+          JOUR=$(gh api -H "Accept: application/vnd.github.raw" \
+                   "repos/MehdiBou7a/fc-pronox/contents/data/releves_cibles/journal_goalardo.json?ref=usine" \
+                   | jq -r '.releve_le // ""' || true)
+          echo "Dernier relevé : ${JOUR:-illisible}"
+          if [ "$EVENEMENT" = "schedule" ] && [ "$JOUR" = "$(date -u +%F)" ]; then
+            echo "Édition du jour déjà faite, rien à refaire."
+            echo "faire=non" >> "$GITHUB_OUTPUT"
+          else
+            echo "faire=oui" >> "$GITHUB_OUTPUT"
+          fi
+
   journal:
+    needs: porte
+    if: needs.porte.outputs.faire == 'oui'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -86,6 +120,20 @@ jobs:
           token: ${{ secrets.FCPRONOX_PAT }}
           ref: usine
           fetch-depth: 5
+
+      # 2026-12-23 — LE CODE VIENT DE `main`, SEUL LE RELEVÉ VIT SUR `usine`.
+      # `usine` n'est pas fusionnée à chaque lot : la consigne italienne du
+      # 17/12 n'y était pas, et les joueurs italiens lisaient l'actualité en
+      # anglais. `--worktree` : rien n'entre dans l'index, donc rien de ce code
+      # ne peut partir dans le commit du relevé (étape ⑥).
+      - name: Le code à jour (branche main)
+        run: |
+          set -euo pipefail
+          git fetch --depth 1 origin main
+          git restore --source=FETCH_HEAD --worktree -- \
+            functions/journalGoalardo.js functions/_lib functions/scripts \
+            scripts/ops/goalardo_journal_brief.js scripts/ops/relever_cibles_firestore.js
+          test -z "$(git diff --cached --name-only)"
 
       - name: Node 22 (même moteur que les Cloud Functions)
         uses: actions/setup-node@v4
@@ -166,12 +214,12 @@ jobs:
             - vocabulaire de mise INTERDIT (pari, mise, cote, bet, bookmaker...), y compris « Paris » la VILLE : ecris « PSG » ou « le club de la capitale » ;
             - jamais de vie privee, de sante, de deuil, de justice, de polemique ; une blessure sportive reste une info de jeu autorisee ;
             - jamais d'angle « zero mercato », jamais d'incitation a jouer de l'argent, jamais de pronostic « sur » ;
-            - FR ET EN pour chaque replique ; une seule phrase, deux courtes au maximum ; pas d'emoji, pas de hashtag.
+            - FR, EN ET IT pour chaque replique (italien naturel, tutoiement, jamais un calque du francais) ; une seule phrase, deux courtes au maximum ; pas d'emoji, pas de hashtag.
             - VARIE les poses et les objectifs, et prends des sujets DIFFERENTS (pas deux fois le meme club).
 
           TA SEULE SORTIE : ecris le fichier /tmp/repliques.json et RIEN d'autre. Aucun fichier du depot ne doit etre modifie. Aucun commit. Aucun git.
           Contenu attendu, JSON strict, sans balise Markdown, sans texte avant ni apres :
-          {"schema_version":1,"items":[{"fact_id":"...","fact_lien":"...","text":{"fr":"...","en":"..."},"objectif":"jouer","pose":"journal"}]}
+          {"schema_version":1,"items":[{"fact_id":"...","fact_lien":"...","text":{"fr":"...","en":"...","it":"..."},"objectif":"jouer","pose":"journal"}]}
 
           Si AUCUNE fiche ne merite d'etre dite a un joueur ce matin, ecris {"schema_version":1,"items":[]} — c'est un resultat legitime, pas un echec. Mieux vaut se taire que dire une banalite.
           Quand le fichier est ecrit, reponds en UNE ligne : le nombre de repliques ecrites.
@@ -192,6 +240,8 @@ jobs:
               throw new Error("forme invalide : {schema_version, items[]} attendu");
             }
             o.schema_version = 1;
+            const sansIt = o.items.filter((i) => !(i.text && String(i.text.it || "").trim()));
+            if (sansIt.length) console.log(`::warning::${sansIt.length} replique(s) sans italien : affichees en anglais aux Italiens.`);
             fs.writeFileSync("/tmp/repliques.json", JSON.stringify(o, null, 2));
             console.log("répliques mises en voix :", o.items.length);
             if (o.items.length === 0) console.log("JOURNEE_CALME_MODELE");
